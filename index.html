@@ -1001,7 +1001,8 @@ function renderPlanilha(){
     + '<select id="fDono" aria-label="Filtrar por responsável"><option value="">Todos os responsáveis</option>'+opc(donos, est.filtros.responsavel)+'</select>'
     + '<button class="chip" id="fAtraso" aria-pressed="'+(est.filtros.soAtrasadas?"true":"false")+'">Só atrasadas</button>'
     + '<button class="chip" id="fMinhas" aria-pressed="'+(est.filtros.minhasPendencias?"true":"false")+'" title="Tarefas com seu nome, sozinho ou com outras pessoas, que estão atrasadas ou sem data">Minhas pendências</button>'
-    + (est.podeEditar ? '<button class="btn primario" id="btNova">+ Nova tarefa</button>' : "")
+    + (est.podeEditar ? '<button class="btn primario" id="btNova">+ Nova tarefa</button>'
+      + '<button class="btn" id="btNovoGrupo" style="background:var(--pmo-objetivo);color:var(--pmo-objetivo-ink);border-color:var(--pmo-objetivo)" title="Cria uma linha azul de título de grupo no fim da seção. Arraste pela alça ⋮⋮ para posicionar.">+ Novo título de grupo</button>' : "")
     + '<span class="contagem">'+ts.length+' de '+est.tarefas.size+'</span></div>'
     + '<div class="legenda" style="margin:-4px 0 11px">'
       + '<span><i class="chave" style="background:var(--pmo-secao)"></i>Faixa de seção</span>'
@@ -1028,7 +1029,8 @@ function renderPlanilha(){
   raiz.querySelector("#fDono").addEventListener("change", e => { est.filtros.responsavel = e.target.value; est.irAoTopo = true; renderPlanilha(); });
   raiz.querySelector("#fAtraso").addEventListener("click", () => { est.filtros.soAtrasadas = !est.filtros.soAtrasadas; est.irAoTopo = true; renderPlanilha(); });
   raiz.querySelector("#fMinhas").addEventListener("click", () => { est.filtros.minhasPendencias = !est.filtros.minhasPendencias; est.irAoTopo = true; renderPlanilha(); });
-  const bn = raiz.querySelector("#btNova"); if(bn) bn.addEventListener("click", novaTarefa);
+  const bn = raiz.querySelector("#btNova"); if(bn) bn.addEventListener("click", () => novaTarefa());
+  const bg = raiz.querySelector("#btNovoGrupo"); if(bg) bg.addEventListener("click", () => novaTarefa("objetivo"));
   raiz.querySelectorAll("th[data-ordenar]").forEach(th => th.addEventListener("click", () => {
     const c = th.dataset.ordenar;
     if(est.ordem.campo === c) est.ordem.dir = est.ordem.dir==="asc" ? "desc" : "asc";
@@ -1184,11 +1186,12 @@ function proximaOrdem(frente){
   est.tarefas.forEach(t => { if(t.frente === frente) maior = Math.max(maior, Number(t.ordem) || 0); });
   return maior + 1;
 }
-async function novaTarefa(){
+async function novaTarefa(tipo){
   const frente = est.filtros.frente || "rh";
-  const t = {id:novoId(frente), tarefa:"Nova tarefa — descreva a ação", frente:frente, responsavel:"a-definir",
+  const grupo = tipo === "objetivo";
+  const t = {id:novoId(frente), tarefa:grupo ? "Novo título de grupo — descreva o objetivo" : "Nova tarefa — descreva a ação", frente:frente, responsavel:grupo ? "" : "a-definir",
     prazo:"", status:"a-fazer", resultado:"", esforco:"a-classificar", prioridade:"a-classificar",
-    notas:"", observacao:"", prazo_texto:"", novo_prazo:"", tipo_linha:"acao", ordem:proximaOrdem(frente),
+    notas:"", observacao:"", prazo_texto:"", novo_prazo:"", tipo_linha:grupo ? "objetivo" : "acao", ordem:proximaOrdem(frente),
     origem:"criada no painel em "+dataBr(HOJE)};
   await gravar(t);
   est.ordem = {campo:"id", dir:"asc"};
