@@ -334,7 +334,7 @@ table.grade tr.alvo-abaixo td{box-shadow:inset 0 -2px 0 var(--accent)}
   <main>
     <div class="painel" id="painelSenha" hidden style="max-width:520px">
       <h3>Trocar minha senha</h3>
-      <p>Vale só para você. Se esquecer a senha, peça ao Igor Rela para gerar um acesso novo.</p>
+      <p id="textoSenha">Vale só para você. Se esquecer a senha, peça ao Igor Rela para enviar um link de redefinição.</p>
       <form id="formSenha" style="display:flex;gap:9px;flex-wrap:wrap;align-items:flex-end">
         <label class="campo" style="margin:0;flex:1;min-width:170px"><span>Nova senha</span>
           <input type="password" id="novaSenha" autocomplete="new-password" placeholder="ao menos 8 caracteres"></label>
@@ -361,6 +361,11 @@ table.grade tr.alvo-abaixo td{box-shadow:inset 0 -2px 0 var(--accent)}
 
 const URL_SUPABASE = "https://nmrvetplyzpurjlpkxjn.supabase.co";
 const CHAVE_PUBLICA = "sb_publishable_hHOsWuUGfIGOUBIdz5-0NQ_iDJDfdW1";
+
+// Link de redefinição de senha chega com type=recovery no endereço.
+// Guardamos isso antes do cliente do Supabase limpar o endereço.
+let veioDeRecuperacao = /type=recovery/.test(window.location.hash + window.location.search);
+const ENDERECO_PAINEL = window.location.origin + window.location.pathname;
 
 const sb = window.supabase.createClient(URL_SUPABASE, CHAVE_PUBLICA, {
   auth: {persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}
@@ -593,6 +598,15 @@ async function aoEntrar(sessao){
   await carregarTarefas();
   ligarTempoReal();
   renderizar();
+  if(veioDeRecuperacao) abrirTrocaDeSenhaPorLink();
+}
+
+function abrirTrocaDeSenhaPorLink(){
+  veioDeRecuperacao = false;
+  $("painelSenha").hidden = false;
+  $("textoSenha").innerHTML = "<strong>Você entrou pelo link de redefinição.</strong> Crie agora sua nova senha. É ela que você vai usar nas próximas vezes.";
+  $("novaSenha").focus();
+  window.scrollTo({top:0});
 }
 
 async function carregarTarefas(){
@@ -1944,6 +1958,7 @@ function renderPessoas(){
         + '<option value="leitor"'+(p.papel==="leitor"?" selected":"")+'>Só leitura</option>'
         + '<option value="editor"'+(p.papel==="editor"?" selected":"")+'>Edita o plano</option></select></td>'
       + '<td style="text-align:center">'+(p.administra ? '<span class="selo ok">administra</span>' : '<span style="color:var(--ink-3)">—</span>')+'</td>'
+      + '<td style="text-align:center"><button class="btn" data-resetar="'+esc(p.email)+'" style="padding:4px 10px;font-size:12px" title="Envia para '+esc(p.email)+' um e-mail com link para criar nova senha">Redefinir senha</button></td>'
       + '<td style="text-align:center">'+(souEu ? '<span style="color:var(--ink-3)" title="Você não pode remover a si mesmo">—</span>'
           : '<button class="acao-linha" data-remover="'+esc(p.email)+'" aria-label="Remover acesso de '+esc(p.email)+'">×</button>')+'</td>'
       + '</tr>';
@@ -1956,9 +1971,10 @@ function renderPessoas(){
     + '<div class="grade-caixa" style="max-height:none"><table class="grade"><thead><tr>'
       + '<th style="cursor:default">Nome</th><th style="cursor:default">E-mail</th>'
       + '<th style="cursor:default">Pode</th><th style="cursor:default;text-align:center">Lista de acesso</th>'
+      + '<th style="cursor:default;text-align:center">Senha</th>'
       + '<th style="cursor:default;width:38px"></th></tr></thead><tbody>'
-    + (linhas || '<tr><td colspan="5"><div class="vazio">Ninguém cadastrado ainda.</div></td></tr>')
-    + '</tbody></table></div></div>'
+    + (linhas || '<tr><td colspan="6"><div class="vazio">Ninguém cadastrado ainda.</div></td></tr>')
+    + '</tbody></table></div><div id="recadoReset" style="margin-top:12px" hidden></div></div>'
 
     + '<div class="painel"><h3>Liberar acesso para alguém</h3>'
     + '<p>O e-mail precisa ser o mesmo que a pessoa vai digitar na tela de entrada. Depois de salvar, mande para ela o endereço do painel e o código de convite, e peça para ela usar a aba Primeiro acesso.</p>'
@@ -1981,6 +1997,26 @@ function renderPessoas(){
       const {error} = await sb.from("perfis").update({papel:e.target.value}).eq("email", s.dataset.papel);
       if(error) avisar("Não consegui mudar o papel de " + esc(s.dataset.papel) + ".");
       await carregarPessoas(); renderPessoas();
+    }));
+    raiz.querySelectorAll("[data-resetar]").forEach(b => b.addEventListener("click", async () => {
+      const alvo = b.dataset.resetar;
+      if(!confirm("Enviar para " + alvo + " um e-mail com link para criar nova senha?")) return;
+      const rec = $("recadoReset");
+      b.disabled = true; b.textContent = "Enviando…";
+      const {error} = await sb.auth.resetPasswordForEmail(alvo, {redirectTo: ENDERECO_PAINEL});
+      b.disabled = false; b.textContent = "Redefinir senha";
+      rec.hidden = false;
+      if(error){
+        const m = String(error.message || "").toLowerCase();
+        rec.className = "recado ruim";
+        rec.innerHTML = (m.includes("rate") || m.includes("limit") || m.includes("seconds"))
+          ? "<strong>Limite de envio atingido.</strong> Espere um pouco e tente de novo para " + esc(alvo) + "."
+          : "Não consegui enviar o link para " + esc(alvo) + ". " + esc(mensagemErro(error));
+      } else {
+        rec.className = "recado bom";
+        rec.innerHTML = "<strong>Link enviado para " + esc(alvo) + ".</strong> Ela recebe um e-mail, clica no link, entra direto no painel e cria a nova senha. "
+          + "Se não aparecer, peça para olhar o spam. O link vale por pouco tempo.";
+      }
     }));
     raiz.querySelectorAll("[data-remover]").forEach(b => b.addEventListener("click", async () => {
       const alvo = b.dataset.remover;
@@ -2057,6 +2093,10 @@ function entrarUmaVez(sessao){
   setTimeout(() => aoEntrar(sessao), 0);
 }
 sb.auth.onAuthStateChange((evento, sessao) => {
+  if(evento === "PASSWORD_RECOVERY"){
+    veioDeRecuperacao = true;
+    if(!$("telaApp").hidden) setTimeout(abrirTrocaDeSenhaPorLink, 0);
+  }
   if(evento === "SIGNED_OUT") entrou = false;
   else if($("telaApp").hidden) entrarUmaVez(sessao);
 });
