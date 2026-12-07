@@ -201,6 +201,20 @@ tr.linha-objetivo td.cel-id{color:var(--pmo-objetivo-ink); opacity:.65}
 tr.linha-reservada td{opacity:.62; font-style:italic}
 .acao-linha{border:0; background:transparent; color:var(--ink-3); padding:3px 6px; border-radius:4px; font-size:15px; line-height:1}
 .acao-linha:hover{background:var(--late-soft); color:var(--late)}
+.acao-linha.lixeira{color:var(--ink-3); opacity:.55}
+table.grade tr:hover .acao-linha.lixeira{opacity:1}
+.acao-linha.lixeira svg{width:15px; height:15px; display:block}
+td.col-alca{width:22px; padding:7px 2px 7px 6px !important; text-align:center}
+.alca{display:inline-block; cursor:grab; color:var(--ink-3); font-size:14px; line-height:1; letter-spacing:-2px; padding:2px 3px; border-radius:4px; user-select:none; opacity:.45}
+table.grade tr:hover .alca{opacity:1}
+.alca:hover{background:var(--surface-3); color:var(--ink)}
+.alca:active{cursor:grabbing}
+table.grade tr.arrastando td{opacity:.4}
+table.grade tr.alvo-acima td{box-shadow:inset 0 2px 0 var(--accent)}
+table.grade tr.alvo-abaixo td{box-shadow:inset 0 -2px 0 var(--accent)}
+.toast-desfazer{position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:50; display:flex; gap:14px; align-items:center;
+  background:var(--ink); color:var(--surface); padding:10px 14px 10px 16px; border-radius:var(--radius); box-shadow:0 6px 24px rgba(0,0,0,.25); font-size:13px; max-width:min(560px, 92vw)}
+.toast-desfazer button{border:1px solid currentColor; background:transparent; color:inherit; font-weight:700; cursor:pointer; font-size:13px; padding:4px 6px; border-radius:4px; white-space:nowrap}
 
 .painel{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); padding:20px; margin-bottom:16px}
 .painel h3{font-size:14.5px; margin-bottom:6px}
@@ -652,6 +666,63 @@ async function apagar(id){
   if(error){ avisar("Não excluí a tarefa " + esc(id) + ". " + esc(mensagemErro(error))); await carregarTarefas(); renderizar(); }
 }
 
+// Ordem manual: a sequência dentro de cada frente vem do campo "ordem".
+// Arrastar uma linha renumera a frente de destino (1, 2, 3...) e grava só o que mudou.
+function ordenarPorOrdem(a, b){
+  const oa = Number(a.ordem) || 9999, ob = Number(b.ordem) || 9999;
+  if(oa !== ob) return oa - ob;
+  return String(a.id).localeCompare(String(b.id), "pt-BR", {numeric:true});
+}
+function modoManual(){ return est.ordem.campo === "id" && est.ordem.dir === "asc"; }
+async function moverTarefa(id, alvoId, depois){
+  const t = est.tarefas.get(id), alvo = est.tarefas.get(alvoId);
+  if(!t || !alvo || id === alvoId) return;
+  const destino = alvo.frente;
+  if(t.frente !== destino){
+    const nome = TITULO_FRENTE[destino] || FRENTES[destino] || destino;
+    if(!confirm('Mover a tarefa "'+String(textoDe(t)).slice(0,80)+'" para a frente "'+nome+'"?')) return;
+  }
+  const lista = listaTarefas().filter(x => x.frente === destino && x.id !== id).sort(ordenarPorOrdem);
+  let pos = lista.findIndex(x => x.id === alvoId);
+  if(pos < 0) return;
+  if(depois) pos++;
+  lista.splice(pos, 0, Object.assign({}, t, {frente:destino}));
+  const mudadas = [];
+  lista.forEach((x, i) => {
+    const original = est.tarefas.get(x.id);
+    if(Number(original.ordem) !== i + 1 || original.frente !== x.frente){
+      mudadas.push(paraBanco(Object.assign({}, original, {frente:x.frente, ordem:i + 1})));
+    }
+  });
+  if(!mudadas.length) return;
+  const antes = mudadas.map(m => Object.assign({}, est.tarefas.get(m.id)));
+  mudadas.forEach(m => est.tarefas.set(m.id, Object.assign({}, est.tarefas.get(m.id), m)));
+  est.linhaAtiva = id;
+  renderizar();
+  const limite = new Promise(ok => setTimeout(() => ok({error:{message:"sem resposta do banco"}}), 15000));
+  const {error} = await Promise.race([sb.from("tarefas").upsert(mudadas), limite]);
+  if(error){
+    antes.forEach(a => est.tarefas.set(a.id, a));
+    avisar("Não salvei a nova ordem. " + esc(mensagemErro(error)));
+    await carregarTarefas(); renderizar();
+  }
+}
+
+// Depois de excluir, oferece desfazer por alguns segundos.
+let toastTimer = null;
+function oferecerDesfazer(t){
+  let el = document.getElementById("toastDesfazer");
+  if(!el){ el = document.createElement("div"); el.id = "toastDesfazer"; el.className = "toast-desfazer"; document.body.appendChild(el); }
+  el.innerHTML = '<span>Tarefa excluída: '+esc(String(textoDe(t)).slice(0,60))+'</span><button type="button">Desfazer</button>';
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 8000);
+  el.querySelector("button").addEventListener("click", () => {
+    clearTimeout(toastTimer); el.hidden = true;
+    gravar(t);
+  });
+}
+
 /* ================= painel ================= */
 function resumo(){
   const ts = listaTarefas();
@@ -821,7 +892,8 @@ function renderPlanilha(){
   const donos = Array.from(new Set(listaTarefas().map(t=>t.responsavel).filter(Boolean))).sort((a,b)=>a.localeCompare(b,"pt-BR"));
   const opc = (lista, sel, rot) => lista.map(v => '<option value="'+esc(v)+'"'+(v===sel?" selected":"")+'>'+esc(rot?rot(v):v)+'</option>').join("");
 
-  const cab = COLUNAS.map(c => '<th data-ordenar="'+c.campo+'">'+esc(c.titulo)
+  const manual = modoManual() && est.podeEditar;
+  const cab = (est.podeEditar ? '<th style="width:22px;cursor:default" aria-label="Arrastar"></th>' : "") + COLUNAS.map(c => '<th data-ordenar="'+c.campo+'">'+esc(c.titulo)
     + (est.ordem.campo===c.campo ? '<span class="seta">'+(est.ordem.dir==="asc"?"↑":"↓")+'</span>' : "") + '</th>').join("")
     + (est.podeEditar ? '<th style="width:38px" aria-label="Excluir"></th>' : "");
 
@@ -834,7 +906,7 @@ function renderPlanilha(){
     let faixa = "";
     if(comEstrutura && t.frente !== frenteAberta){
       frenteAberta = t.frente;
-      faixa = '<tr class="linha-secao"><td colspan="' + (COLUNAS.length + (est.podeEditar ? 1 : 0)) + '">'
+      faixa = '<tr class="linha-secao"><td colspan="' + (COLUNAS.length + (est.podeEditar ? 2 : 0)) + '">'
             + esc(TITULO_FRENTE[t.frente] || FRENTES[t.frente] || t.frente) + '</td></tr>';
     }
 
@@ -888,10 +960,12 @@ function renderPlanilha(){
     if(objetivo) classes.push("linha-objetivo");
     if(t.vazia) classes.push("linha-reservada");
     if(!objetivo && atrasada(t)) classes.push("risco");
-    return faixa + '<tr'+(classes.length ? ' class="'+classes.join(" ")+'"' : "")+' data-linha="'+esc(t.id)+'">'+celulas
-      + (est.podeEditar ? '<td style="text-align:center"><button class="acao-linha" data-apagar="'+esc(t.id)+'" aria-label="Excluir linha '+esc(t.id)+'">×</button></td>' : "")
+    return faixa + '<tr'+(classes.length ? ' class="'+classes.join(" ")+'"' : "")+' data-linha="'+esc(t.id)+'">'
+      + (est.podeEditar ? '<td class="col-alca">'+(manual ? '<span class="alca" draggable="true" data-arrastar="'+esc(t.id)+'" title="Arraste para mudar a ordem" aria-label="Arrastar linha '+esc(t.id)+'">⋮⋮</span>' : '')+'</td>' : "")
+      + celulas
+      + (est.podeEditar ? '<td style="text-align:center"><button class="acao-linha lixeira" data-apagar="'+esc(t.id)+'" title="Excluir linha" aria-label="Excluir linha '+esc(t.id)+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></svg></button></td>' : "")
       + '</tr>';
-  }).join("") : '<tr><td colspan="'+(COLUNAS.length+1)+'"><div class="vazio">Nenhuma tarefa bate com esses filtros.</div></td></tr>';
+  }).join("") : '<tr><td colspan="'+(COLUNAS.length+2)+'"><div class="vazio">Nenhuma tarefa bate com esses filtros.</div></td></tr>';
 
   $("vistaPlanilha").innerHTML =
       '<div class="filtros">'
@@ -908,6 +982,8 @@ function renderPlanilha(){
       + '<span><i class="chave" style="background:var(--pmo-objetivo)"></i>Título de grupo</span>'
       + '<span><i class="chave" style="background:var(--surface-3)"></i>Linha reservada, ainda sem ação escrita</span>'
       + (comEstrutura ? '' : '<span style="color:var(--ink-3)">As faixas de seção reaparecem ao limpar os filtros e voltar à ordem da planilha (clique em ID).</span>')
+      + (est.podeEditar && !modoManual() ? '<button class="chip" id="btManual" title="Volta à ordem da planilha e libera o arraste das linhas">Voltar à ordem manual</button>' : '')
+      + (manual ? '<span style="color:var(--ink-3)">Arraste pela alça ⋮⋮ para reordenar.</span>' : '')
     + '</div>'
     + '<div class="grade-caixa"><table class="grade"><thead><tr>'+cab+'</tr></thead><tbody>'+corpo+'</tbody></table></div>';
 
@@ -952,8 +1028,56 @@ function renderPlanilha(){
   raiz.querySelectorAll("[data-apagar]").forEach(b => b.addEventListener("click", ev => {
     ev.stopPropagation();
     const t = est.tarefas.get(b.dataset.apagar);
-    if(t && confirm('Excluir a tarefa "'+String(textoDe(t)).slice(0,80)+'"?\n\nA linha some do painel para todo mundo.')) apagar(t.id);
+    if(t && confirm('Excluir a tarefa "'+String(textoDe(t)).slice(0,80)+'"?\n\nA linha some do painel para todo mundo.')){
+      const copia = Object.assign({}, t);
+      apagar(t.id).then(() => { if(!est.tarefas.has(copia.id)) oferecerDesfazer(copia); });
+    }
   }));
+  const bm = raiz.querySelector("#btManual");
+  if(bm) bm.addEventListener("click", () => { est.ordem = {campo:"id", dir:"asc"}; est.irAoTopo = true; renderPlanilha(); });
+  ligarArraste(raiz);
+}
+
+function ligarArraste(raiz){
+  let arrastado = null;
+  const limpar = () => raiz.querySelectorAll("tr.alvo-acima, tr.alvo-abaixo").forEach(x => x.classList.remove("alvo-acima","alvo-abaixo"));
+  raiz.querySelectorAll("[data-arrastar]").forEach(h => {
+    h.addEventListener("dragstart", ev => {
+      arrastado = h.dataset.arrastar;
+      // Enquanto arrasta, mudanças ao vivo esperam para não redesenhar a grade por baixo.
+      est.editando = {id:arrastado, campo:"arraste"};
+      const tr = h.closest("tr");
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setData("text/plain", arrastado);
+      if(tr){ try{ ev.dataTransfer.setDragImage(tr, 12, 12); }catch(e){} setTimeout(() => tr.classList.add("arrastando"), 0); }
+    });
+    h.addEventListener("dragend", () => {
+      const tr = h.closest("tr"); if(tr) tr.classList.remove("arrastando");
+      limpar(); arrastado = null;
+      if(est.editando && est.editando.campo === "arraste") est.editando = null;
+      if(est.redesenhar){ est.redesenhar = false; renderizar(); }
+    });
+  });
+  raiz.querySelectorAll("tr[data-linha]").forEach(tr => {
+    tr.addEventListener("dragover", ev => {
+      if(!arrastado) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "move";
+      const r = tr.getBoundingClientRect(), baixo = ev.clientY > r.top + r.height / 2;
+      if(!tr.classList.contains(baixo ? "alvo-abaixo" : "alvo-acima")){ limpar(); tr.classList.add(baixo ? "alvo-abaixo" : "alvo-acima"); }
+    });
+    tr.addEventListener("drop", ev => {
+      if(!arrastado) return;
+      ev.preventDefault();
+      const id = arrastado, alvo = tr.dataset.linha, depois = tr.classList.contains("alvo-abaixo");
+      limpar(); arrastado = null;
+      if(est.editando && est.editando.campo === "arraste") est.editando = null;
+      est.redesenhar = false;
+      moverTarefa(id, alvo, depois);
+    });
+  });
+  const caixa = raiz.querySelector(".grade-caixa");
+  if(caixa) caixa.addEventListener("dragleave", ev => { if(!caixa.contains(ev.relatedTarget)) limpar(); });
 }
 
 function abrirEdicao(td){
