@@ -421,7 +421,7 @@ const AZUL_CLARO = "FFC9DAF8";
 
 const est = {
   tarefas:new Map(), vista:"painel", podeEditar:false, admin:false, pessoas:[], email:"", nome:"",
-  filtros:{busca:"", frente:"", status:"", responsavel:"", soAtrasadas:false},
+  filtros:{busca:"", frente:"", status:"", responsavel:"", soAtrasadas:false, minhasPendencias:false},
   ordem:{campo:"id", dir:"asc"}, editando:null, importacao:null, molde:undefined
 };
 
@@ -835,6 +835,16 @@ function renderPainel(){
 }
 
 /* ================= planilha ================= */
+// "Minhas pendências": tarefa aberta com meu primeiro nome entre os responsáveis
+// (sozinho ou junto com outros), que está atrasada ou ainda não tem data.
+function meuPrimeiroNome(){ return normalizar(est.nome || est.email).split(" ")[0] || ""; }
+function minhaPendencia(t){
+  const eu = meuPrimeiroNome();
+  if(!eu || !normalizar(t.responsavel).split(" ").includes(eu)) return false;
+  if(t.status === "concluida" || t.status === "cancelada") return false;
+  const data = t.novo_prazo || t.prazo;
+  return !data || String(data).slice(0,10) < HOJE;
+}
 function filtrar(){
   const f = est.filtros, busca = normalizar(f.busca);
   const ts = listaTarefas().filter(t => {
@@ -845,6 +855,7 @@ function filtrar(){
     }
     if(f.responsavel && t.responsavel !== f.responsavel) return false;
     if(f.soAtrasadas && !atrasada(t)) return false;
+    if(f.minhasPendencias && !minhaPendencia(t)) return false;
     if(busca && !normalizar([t.id,t.tarefa,t.responsavel,t.resultado,t.observacao,t.notas].join(" ")).includes(busca)) return false;
     return true;
   });
@@ -874,7 +885,7 @@ function filtrar(){
 function mostrandoEstrutura(){
   const f = est.filtros;
   return est.ordem.campo === "id" && est.ordem.dir === "asc"
-    && !f.busca && !f.frente && !f.status && !f.responsavel && !f.soAtrasadas;
+    && !f.busca && !f.frente && !f.status && !f.responsavel && !f.soAtrasadas && !f.minhasPendencias;
 }
 
 // Redesenhar a grade a cada gravação jogava a rolagem para a linha 1. Antes de
@@ -989,6 +1000,7 @@ function renderPlanilha(){
       + '<option value="atrasada"'+(est.filtros.status==="atrasada"?" selected":"")+'>Atrasada</option></select>'
     + '<select id="fDono" aria-label="Filtrar por responsável"><option value="">Todos os responsáveis</option>'+opc(donos, est.filtros.responsavel)+'</select>'
     + '<button class="chip" id="fAtraso" aria-pressed="'+(est.filtros.soAtrasadas?"true":"false")+'">Só atrasadas</button>'
+    + '<button class="chip" id="fMinhas" aria-pressed="'+(est.filtros.minhasPendencias?"true":"false")+'" title="Tarefas com seu nome, sozinho ou com outras pessoas, que estão atrasadas ou sem data">Minhas pendências</button>'
     + (est.podeEditar ? '<button class="btn primario" id="btNova">+ Nova tarefa</button>' : "")
     + '<span class="contagem">'+ts.length+' de '+est.tarefas.size+'</span></div>'
     + '<div class="legenda" style="margin:-4px 0 11px">'
@@ -1015,6 +1027,7 @@ function renderPlanilha(){
   raiz.querySelector("#fStatus").addEventListener("change", e => { est.filtros.status = e.target.value; est.irAoTopo = true; renderPlanilha(); });
   raiz.querySelector("#fDono").addEventListener("change", e => { est.filtros.responsavel = e.target.value; est.irAoTopo = true; renderPlanilha(); });
   raiz.querySelector("#fAtraso").addEventListener("click", () => { est.filtros.soAtrasadas = !est.filtros.soAtrasadas; est.irAoTopo = true; renderPlanilha(); });
+  raiz.querySelector("#fMinhas").addEventListener("click", () => { est.filtros.minhasPendencias = !est.filtros.minhasPendencias; est.irAoTopo = true; renderPlanilha(); });
   const bn = raiz.querySelector("#btNova"); if(bn) bn.addEventListener("click", novaTarefa);
   raiz.querySelectorAll("th[data-ordenar]").forEach(th => th.addEventListener("click", () => {
     const c = th.dataset.ordenar;
